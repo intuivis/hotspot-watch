@@ -1,0 +1,27 @@
+services:
+  hotspot-watch:
+    build: .
+    container_name: hotspot-watch
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST_BIND=0.0.0.0
+      # Optional: force "sample", "local", or "bridge" (auto-picks "local" if MMDVM logs exist)
+      # - HOTSPOT_MODE=bridge
+      # Optional: persistent token for scripts/hotspot_forwarder.py when running on a separate host
+      - HOTSPOT_INGEST_TOKEN=${HOTSPOT_INGEST_TOKEN:-}
+      # Optional: only needed to manage BrandMeister static talkgroups remotely
+      - BRANDMEISTER_API_KEY=${BRANDMEISTER_API_KEY:-}
+      # Optional: personal RadioID download key (used only for API access with subscription;
+      # leave blank for public lookups or use offline data/user.csv instead)
+      - RADIOID_API_TOKEN=${RADIOID_API_TOKEN:-}
+      # Optional: override offline RadioID CSV path (defaults to data/user.csv)
+      # - RADIOID_CSV_PATH=/app/data/user.csv
+    # Uncomment to mount offline data/user.csv or local Pi-Star / WPSD logs (read-only):
+    # volumes:
+    #   - ./data:/app/data:ro
+    #   - /var/log/pi-star:/var/log/pi-star:ro
+    #   - /etc/mmdvmhost:/etc/mmdvmhost:ro

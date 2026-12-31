@@ -1,0 +1,6 @@
+{
+  "name": "Hotspot Watch",
+  "description": "Real-time status, RF telemetry, and traffic monitor for personal DMR hotspots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
