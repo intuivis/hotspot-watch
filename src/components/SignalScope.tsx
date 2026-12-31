@@ -60,7 +60,11 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, width, height);
 
-    const maxBer = Math.max(5, Math.ceil(berAlertThreshold + 1.5), ...points.map((p) => p.ber + 0.5));
+    const maxBer = Math.max(
+      2.5,
+      Math.ceil((berAlertThreshold + 0.5) * 2) / 2,
+      ...points.map((p) => (Number.isFinite(p.ber) ? p.ber + 0.3 : 0)),
+    );
     const minRssi = -130;
     const maxRssi = -50;
 
@@ -171,6 +175,15 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
     }
     ctx.stroke();
 
+    // Highlight active non-zero BER spikes so brief RF measurements stand out
+    for (let i = 0; i < points.length; i += 1) {
+      if (!points[i].active || points[i].ber <= 0) continue;
+      ctx.fillStyle = points[i].ber > berAlertThreshold ? alertColor : berLineColor;
+      ctx.beginPath();
+      ctx.arc(xFor(i), yBer(points[i].ber), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // RSSI dashed line
     ctx.save();
     ctx.beginPath();
@@ -255,16 +268,17 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
       >
         <canvas
           ref={canvasRef}
-          style={{ width: dims.width, height: dims.height }}
-          className="block w-full h-full cursor-crosshair"
+          className="absolute inset-0 block w-full h-full cursor-crosshair"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIdx(null)}
           aria-label="Real-time BER percentage and RSSI dBm oscilloscope trace"
         />
       </div>
 
-      <div className="flex items-center justify-between pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
-        <span className="font-mono tabular-nums">90s window · Alert line {berAlertThreshold.toFixed(1)}% BER</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+        <span className="font-mono tabular-nums">
+          90s window · Alert line {berAlertThreshold.toFixed(1)}% BER · Net calls report 0.0% BER
+        </span>
         <span>{hovered ? 'Inspecting sample' : 'Hover trace to inspect'}</span>
       </div>
     </div>

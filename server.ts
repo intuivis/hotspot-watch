@@ -695,7 +695,7 @@ app.post('/api/hotspot/ingest', (req: Request, res: Response) => {
     state.radioState = 'idle';
     pushCallRecord(record);
     broadcast({ type: 'health', payload: { health: state.health, lastIngestAt: state.lastIngestAt, ingestCount: state.ingestCount } });
-    pushTelemetry({ timestamp: now, ber: record.ber, rssi: record.rssi, active: false, source: null });
+    pushTelemetry({ timestamp: now, ber: record.ber, rssi: record.rssi, active: true, source: record.source });
     if (record.name === callsign && !cachedOp) {
       enrichCallInBackground(callsign, 'Live Station');
     }
@@ -984,8 +984,27 @@ let sampleCallEndAt = 0;
 let sampleNextCallAt = Date.now() + 2500;
 
 setInterval(() => {
-  if (state.mode !== 'sample') return;
   const now = Date.now();
+  if (state.mode !== 'sample') {
+    const bridgeLive =
+      state.mode === 'bridge' &&
+      Boolean(state.active || (state.lastIngestAt && now - state.lastIngestAt <= 35_000));
+    const localLive = state.mode === 'local' && Boolean(state.active || localLogFile);
+    if (bridgeLive || localLive) {
+      if (state.active) {
+        pushTelemetry({
+          timestamp: now,
+          ber: state.active.ber,
+          rssi: state.active.rssi,
+          active: true,
+          source: state.active.source,
+        });
+      } else {
+        pushTelemetry({ timestamp: now, ber: 0, rssi: -120, active: false, source: null });
+      }
+    }
+    return;
+  }
   state.health.uptimeSec += 1;
 
   // Drift Raspberry Pi temperature/load gently
@@ -1301,7 +1320,7 @@ function processLocalMmdvmLine(line: string): void {
       loss,
     };
     pushCallRecord(record);
-    pushTelemetry({ timestamp: now, ber, rssi, active: false, source: null });
+    pushTelemetry({ timestamp: now, ber, rssi, active: true, source });
     if (!cachedOp) {
       enrichCallInBackground(callsign, 'Local MMDVM Log');
     }
