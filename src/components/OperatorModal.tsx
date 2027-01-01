@@ -138,7 +138,7 @@ export function OperatorModal({ query, record, onClose }: OperatorModalProps) {
 
         <div className="mt-5 min-h-[120px]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">RadioID directory result</span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">RadioID Information</span>
             {cached && <span className="text-[11px] text-slate-400">Cached</span>}
           </div>
 
@@ -178,35 +178,33 @@ export function OperatorModal({ query, record, onClose }: OperatorModalProps) {
                       {[u.city, u.state, u.country].filter(Boolean).join(', ') || 'Location unlisted'}
                     </div>
                   </div>
-                  <a
-                    href={`https://www.qrz.com/db/${encodeURIComponent(sanitizeCallsign(u.callsign))}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    QRZ
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`https://radioid.net/database/view?callsign=${encodeURIComponent(sanitizeCallsign(u.callsign))}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      RadioID
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={`https://www.qrz.com/db/${encodeURIComponent(sanitizeCallsign(u.callsign))}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      QRZ
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-          {safeCall ? (
-            <a
-              href={`https://www.qrz.com/db/${encodeURIComponent(safeCall)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap"
-            >
-              Open {safeCall} on QRZ.com
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          ) : (
-            <span />
-          )}
+        <div className="mt-2 flex items-center justify-between gap-3 pt-4 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}

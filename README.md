@@ -4,6 +4,8 @@ A clean, real-time web monitor for personal **Pi-Star / WPSD DMR hotspots**, bui
 
 No BrandMeister API key is required to monitor your local traffic — everything comes straight from your hotspot's MMDVM logs in **read-only mode** with no router port-forwarding and no changes to Pi-Star's `(ro)` SD card.
 
+![Hotspot Watch dashboard on a desktop browser, showing live MMDVM radio activity, operator and talkgroup details, a signal trace, and recent traffic in a dark, information-rich monitoring interface](images/hotspot-watch-screenshot.png)
+
 ## Features
 
 - **Live RF Stage & Dual-Trace Signal Scope:** Active callsign, talkgroup, timeslot, RF vs. Net indicator, live call duration, and real-time BER (%) & RSSI (dBm) canvas trace with hover crosshair.
