@@ -61,8 +61,8 @@ export function TalkgroupsView({
         kind: 'ok',
         text:
           entries.length === 0
-            ? `Synced with BrandMeister device ${bmDeviceId}: 0 static talkgroups linked (your favorites were kept).`
-            : `Synced device ${bmDeviceId}: ${staticCount} static${dynCount > 0 ? `, ${dynCount} dynamic` : ''} talkgroups (favorites kept).`,
+            ? `Synced with BrandMeister device ${bmDeviceId}: 0 static or dynamic talkgroups linked (favorites kept).`
+            : `Synced device ${bmDeviceId}: ${staticCount} static, ${dynCount} dynamic talkgroups (favorites kept).`,
       });
     } catch {
       setNotice({ kind: 'err', text: 'Could not reach BrandMeister API v2.' });
@@ -109,13 +109,13 @@ export function TalkgroupsView({
       return;
     }
     const label = nameInput.trim() || resolveTalkgroupName(num);
-    onAddTalkgroup({
+    const entry: TalkgroupEntry = {
       talkgroup: num,
       name: label,
       slot,
       type: tgType,
       region: 'Saved',
-    });
+    };
 
     if (tgType === 'static' && canWriteBm) {
       setBusyKey(`add-${num}-${slot}`);
@@ -126,27 +126,30 @@ export function TalkgroupsView({
           body: JSON.stringify({ deviceId: bmDeviceId, talkgroup: num, slot }),
         });
         if (res.ok) {
-          setNotice({ kind: 'ok', text: `Added static TG ${num} (${formatSlot(slot)}) and synced to BrandMeister.` });
+          onAddTalkgroup(entry);
+          setNotice({ kind: 'ok', text: `Added static TG ${num} (${formatSlot(slot)}) on BrandMeister.` });
+          setTgInput('');
+          setNameInput('');
         } else {
           const data = await res.json();
-          setNotice({ kind: 'err', text: `Saved locally, but BrandMeister sync failed: ${data.error || res.status}.` });
+          setNotice({ kind: 'err', text: `BrandMeister rejected TG ${num}: ${data.error || res.status}.` });
         }
       } catch {
-        setNotice({ kind: 'err', text: 'Saved locally, but could not reach BrandMeister API.' });
+        setNotice({ kind: 'err', text: 'Could not reach BrandMeister API. Nothing was added.' });
       } finally {
         setBusyKey(null);
       }
-    } else {
-      setNotice({ kind: 'ok', text: `Saved TG ${num} (${label}) on ${formatSlot(slot)}.` });
+      return;
     }
 
+    onAddTalkgroup(entry);
+    setNotice({ kind: 'ok', text: `Saved TG ${num} (${label}) on ${formatSlot(slot)}.` });
     setTgInput('');
     setNameInput('');
   };
 
   const handleRemove = async (tg: TalkgroupEntry) => {
     setNotice(null);
-    onRemoveTalkgroup(tg.talkgroup, tg.slot);
     if (tg.type === 'static' && canWriteBm) {
       setBusyKey(`del-${tg.talkgroup}-${tg.slot}`);
       try {
@@ -155,16 +158,20 @@ export function TalkgroupsView({
           { method: 'DELETE' },
         );
         if (!res.ok) {
-          setNotice({ kind: 'err', text: `Removed locally; BrandMeister returned status ${res.status}.` });
+          const data = await res.json().catch(() => ({}));
+          setNotice({ kind: 'err', text: `Could not disconnect TG ${tg.talkgroup}: ${data.error || res.status}.` });
         } else {
+          onRemoveTalkgroup(tg.talkgroup, tg.slot);
           setNotice({ kind: 'ok', text: `Disconnected static TG ${tg.talkgroup} (${formatSlot(tg.slot)}) from BrandMeister.` });
         }
       } catch {
-        setNotice({ kind: 'err', text: 'Removed locally; BrandMeister sync unreachable.' });
+        setNotice({ kind: 'err', text: 'Could not reach BrandMeister API to disconnect talkgroup.' });
       } finally {
         setBusyKey(null);
       }
+      return;
     }
+    onRemoveTalkgroup(tg.talkgroup, tg.slot);
   };
 
   const quickAdd = (num: number, name: string, region: string) => {

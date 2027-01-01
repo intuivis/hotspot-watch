@@ -14,6 +14,8 @@ export interface ActiveTransmission {
   location: string;
   talkgroup: number;
   talkgroupName: string;
+  target?: string;
+  callType?: 'group' | 'private';
   slot: TimeSlot;
   source: TrafficSource;
   startedAt: number;
@@ -31,6 +33,8 @@ export interface CallRecord {
   location: string;
   talkgroup: number;
   talkgroupName: string;
+  target?: string;
+  callType?: 'group' | 'private';
   slot: TimeSlot;
   source: TrafficSource;
   durationSec: number;
@@ -43,6 +47,7 @@ export interface TelemetryPoint {
   timestamp: number;
   ber: number;
   rssi: number;
+  loss: number;
   active: boolean;
   source: TrafficSource | null;
 }

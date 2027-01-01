@@ -48,7 +48,7 @@ function loadTalkgroups(): TalkgroupEntry[] {
     const raw = localStorage.getItem(TG_KEY);
     if (!raw) return DEFAULT_TALKGROUPS;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_TALKGROUPS;
+    return Array.isArray(parsed) ? parsed : DEFAULT_TALKGROUPS;
   } catch {
     return DEFAULT_TALKGROUPS;
   }
@@ -300,17 +300,6 @@ export default function App() {
     setTalkgroups((prev) => prev.filter((t) => !(t.talkgroup === tg && t.slot === slot)));
   };
 
-  const handleImportTalkgroups = (entries: TalkgroupEntry[], deviceId: string) => {
-    setBmDeviceId(deviceId);
-    if (entries.length === 0) return;
-    setTalkgroups((prev) => {
-      const map = new Map<string, TalkgroupEntry>();
-      for (const existing of prev) map.set(`${existing.talkgroup}-${existing.slot}`, existing);
-      for (const item of entries) map.set(`${item.talkgroup}-${item.slot}`, item);
-      return Array.from(map.values());
-    });
-  };
-
   const handleSyncTalkgroups = (bmEntries: TalkgroupEntry[]) => {
     setTalkgroups((prev) => {
       const favorites = prev.filter((t) => t.type === 'favorite');
@@ -319,6 +308,11 @@ export default function App() {
       for (const item of bmEntries) map.set(`${item.talkgroup}-${item.slot}`, item);
       return Array.from(map.values());
     });
+  };
+
+  const handleImportTalkgroups = (entries: TalkgroupEntry[], deviceId: string) => {
+    setBmDeviceId(deviceId);
+    handleSyncTalkgroups(entries);
   };
 
   const openCallLookup = (call: CallRecord) => {

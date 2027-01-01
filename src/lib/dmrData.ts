@@ -51,6 +51,30 @@ export function resolveTalkgroupName(tg: number): string {
   return TALKGROUP_NAMES[tg]?.name ?? `Talkgroup ${tg}`;
 }
 
+export function formatTarget(entry: {
+  talkgroup: number;
+  target?: string;
+  callType?: 'group' | 'private';
+}): string {
+  if (entry.target && entry.target.trim()) return entry.target.trim();
+  if (entry.callType === 'private' || entry.talkgroup === 9990 || entry.talkgroup === 4000) {
+    return entry.talkgroup > 0 ? String(entry.talkgroup) : 'Private';
+  }
+  return entry.talkgroup > 0 ? `TG ${entry.talkgroup}` : '—';
+}
+
+export function formatRssi(rssi: number): string {
+  if (!Number.isFinite(rssi) || rssi >= 0) return '—';
+  const dbm = Math.round(rssi);
+  // Standard VHF/UHF S-meter scale matching Pi-Star (S9 = -93 dBm, 6 dB per S-unit)
+  if (dbm >= -93) {
+    const over = dbm + 93;
+    return over > 0 ? `S9+${over}dB (${dbm} dBm)` : `S9 (${dbm} dBm)`;
+  }
+  const s = Math.max(0, Math.min(9, Math.round((dbm + 147) / 6)));
+  return `S${s} (${dbm} dBm)`;
+}
+
 export function formatTemp(tempC: number, unit: TempUnit): string {
   if (unit === 'F') {
     return `${(tempC * 9 / 5 + 32).toFixed(1)} °F`;
@@ -109,13 +133,13 @@ export function exportCallsToCsv(calls: CallRecord[]): void {
     c.dmrId,
     c.name,
     c.location,
-    c.talkgroup,
+    formatTarget(c),
     c.talkgroupName,
     `TS${c.slot}`,
     c.source,
     c.durationSec.toFixed(1),
     c.ber.toFixed(2),
-    c.rssi.toFixed(0),
+    c.rssi < 0 ? c.rssi.toFixed(0) : '',
     c.loss.toFixed(1),
   ].map(escapeCsvCell).join(','));
 
@@ -179,11 +203,11 @@ LOG_GLOB = "/var/log/pi-star/MMDVM-*.log"
 MMDVM_INI = "/etc/mmdvmhost"
 
 START_RE = re.compile(
-    r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:voice header|late entry) from (?P<call>[A-Z0-9]+) to TG (?P<tg>\\d+)"
+    r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:voice header|late entry) from (?P<call>[A-Z0-9]+) to (?P<tg_prefix>TG )?(?P<dest>[A-Z0-9]+)"
 )
 END_RE = re.compile(
     r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:end of voice transmission|transmission lost)"
-    r"(?: from (?P<call>[A-Z0-9]+) to TG (?P<tg>\\d+))?"
+    r"(?: from (?P<call>[A-Z0-9]+) to (?P<tg_prefix>TG )?(?P<dest>[A-Z0-9]+))?"
     r",?\\s*(?P<dur>[\\d.]+) seconds"
     r"(?:,\\s*(?P<loss>[\\d.]+)% packet loss)?"
     r"(?:,\\s*BER:\\s*(?P<ber>[\\d.]+)%?)?"
@@ -194,6 +218,17 @@ WATCHDOG_RE = re.compile(
     r"(?:,\\s*(?P<loss>[\\d.]+)% packet loss)?"
     r"(?:,\\s*BER:\\s*(?P<ber>[\\d.]+)%?)?"
 )
+
+def parse_dest(tg_prefix, dest_raw):
+    dest = (dest_raw or "").strip().upper()
+    if tg_prefix and dest.isdigit():
+        num = int(dest)
+        return {"talkgroup": num, "target": f"TG {num}", "callType": "group"}
+    if dest.isdigit():
+        return {"talkgroup": int(dest), "target": dest, "callType": "private"}
+    if dest:
+        return {"talkgroup": 0, "target": dest, "callType": "private"}
+    return {"talkgroup": 0, "target": "", "callType": "group"}
 
 def post_event(payload):
     try:
@@ -342,11 +377,12 @@ def main():
             if m:
                 slot = int(m.group("slot"))
                 src = "RF" if m.group("src") == "RF" else "Net"
+                dest = parse_dest(m.group("tg_prefix"), m.group("dest"))
                 info = {
                     "callsign": m.group("call"),
                     "slot": slot,
                     "source": src,
-                    "talkgroup": int(m.group("tg")),
+                    **dest,
                 }
                 active_by_slot[slot] = info
                 post_event({"type": "call:start", **info})
@@ -361,18 +397,27 @@ def main():
                 if not call:
                     continue
                 src = "RF" if m.group("src") == "RF" else "Net"
-                tg = int(groups["tg"]) if groups.get("tg") else int(prev.get("talkgroup", 91))
-                post_event({
+                if groups.get("dest"):
+                    dest = parse_dest(groups.get("tg_prefix"), groups.get("dest"))
+                else:
+                    dest = {
+                        "talkgroup": int(prev.get("talkgroup", 0)),
+                        "target": prev.get("target", ""),
+                        "callType": prev.get("callType", "group"),
+                    }
+                payload = {
                     "type": "call:end",
                     "callsign": call,
                     "slot": slot,
                     "source": src,
-                    "talkgroup": tg,
+                    **dest,
                     "durationSec": float(groups.get("dur") or 0.5),
                     "loss": float(groups.get("loss") or 0.0),
                     "ber": float(groups.get("ber") or 0.0),
-                    "rssi": float(groups.get("ravg") or -108.0),
-                })
+                }
+                if groups.get("ravg") is not None:
+                    payload["rssi"] = float(groups["ravg"])
+                post_event(payload)
     finally:
         f.close()
 

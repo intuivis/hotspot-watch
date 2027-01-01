@@ -20,8 +20,9 @@ services:
       - RADIOID_API_TOKEN=${RADIOID_API_TOKEN:-}
       # Optional: override offline RadioID CSV path (defaults to data/user.csv)
       # - RADIOID_CSV_PATH=/app/data/user.csv
-    # Uncomment to mount offline data/user.csv or local Pi-Star / WPSD logs (read-only):
+    # Uncomment to persist recent call logs (data/recent-calls.json), load offline data/user.csv,
+    # or mount local Pi-Star / WPSD logs (read-only):
     # volumes:
-    #   - ./data:/app/data:ro
+    #   - ./data:/app/data
     #   - /var/log/pi-star:/var/log/pi-star:ro
     #   - /etc/mmdvmhost:/etc/mmdvmhost:ro

@@ -59,11 +59,11 @@ LOG_GLOB = os.environ.get("MMDVM_LOG_GLOB", LOG_GLOB).strip()
 MMDVM_INI = os.environ.get("MMDVM_INI_PATH", MMDVM_INI).strip()
 
 START_RE = re.compile(
-    r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:voice header|late entry) from (?P<call>[A-Z0-9]+) to TG (?P<tg>\d+)"
+    r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:voice header|late entry) from (?P<call>[A-Z0-9]+) to (?P<tg_prefix>TG )?(?P<dest>[A-Z0-9]+)"
 )
 END_RE = re.compile(
     r"DMR Slot (?P<slot>[12]), received (?P<src>RF|network) (?:end of voice transmission|transmission lost)"
-    r"(?: from (?P<call>[A-Z0-9]+) to TG (?P<tg>\d+))?"
+    r"(?: from (?P<call>[A-Z0-9]+) to (?P<tg_prefix>TG )?(?P<dest>[A-Z0-9]+))?"
     r",?\s*(?P<dur>[\d.]+) seconds"
     r"(?:,\s*(?P<loss>[\d.]+)% packet loss)?"
     r"(?:,\s*BER:\s*(?P<ber>[\d.]+)%?)?"
@@ -74,6 +74,18 @@ WATCHDOG_RE = re.compile(
     r"(?:,\s*(?P<loss>[\d.]+)% packet loss)?"
     r"(?:,\s*BER:\s*(?P<ber>[\d.]+)%?)?"
 )
+
+
+def parse_dest(tg_prefix, dest_raw):
+    dest = (dest_raw or "").strip().upper()
+    if tg_prefix and dest.isdigit():
+        num = int(dest)
+        return {"talkgroup": num, "target": f"TG {num}", "callType": "group"}
+    if dest.isdigit():
+        return {"talkgroup": int(dest), "target": dest, "callType": "private"}
+    if dest:
+        return {"talkgroup": 0, "target": dest, "callType": "private"}
+    return {"talkgroup": 0, "target": "", "callType": "group"}
 
 
 def post_event(payload):
@@ -236,11 +248,12 @@ def main():
             if m:
                 slot = int(m.group("slot"))
                 src = "RF" if m.group("src") == "RF" else "Net"
+                dest = parse_dest(m.group("tg_prefix"), m.group("dest"))
                 info = {
                     "callsign": m.group("call"),
                     "slot": slot,
                     "source": src,
-                    "talkgroup": int(m.group("tg")),
+                    **dest,
                 }
                 active_by_slot[slot] = info
                 post_event({"type": "call:start", **info})
@@ -255,20 +268,27 @@ def main():
                 if not call:
                     continue
                 src = "RF" if m.group("src") == "RF" else "Net"
-                tg = int(groups["tg"]) if groups.get("tg") else int(prev.get("talkgroup", 91))
-                post_event(
-                    {
-                        "type": "call:end",
-                        "callsign": call,
-                        "slot": slot,
-                        "source": src,
-                        "talkgroup": tg,
-                        "durationSec": float(groups.get("dur") or 0.5),
-                        "loss": float(groups.get("loss") or 0.0),
-                        "ber": float(groups.get("ber") or 0.0),
-                        "rssi": float(groups.get("ravg") or -108.0),
+                if groups.get("dest"):
+                    dest = parse_dest(groups.get("tg_prefix"), groups.get("dest"))
+                else:
+                    dest = {
+                        "talkgroup": int(prev.get("talkgroup", 0)),
+                        "target": prev.get("target", ""),
+                        "callType": prev.get("callType", "group"),
                     }
-                )
+                payload = {
+                    "type": "call:end",
+                    "callsign": call,
+                    "slot": slot,
+                    "source": src,
+                    **dest,
+                    "durationSec": float(groups.get("dur") or 0.5),
+                    "loss": float(groups.get("loss") or 0.0),
+                    "ber": float(groups.get("ber") or 0.0),
+                }
+                if groups.get("ravg") is not None:
+                    payload["rssi"] = float(groups["ravg"])
+                post_event(payload)
     finally:
         f.close()
 

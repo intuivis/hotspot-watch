@@ -46,6 +46,9 @@ const MMDVM_INI_PATH = path.resolve((process.env.MMDVM_INI_PATH || '/etc/mmdvmho
 const RADIOID_CSV_PATH = path.resolve(
   (process.env.RADIOID_CSV_PATH || path.join(__dirname, 'data', 'user.csv')).trim(),
 );
+const CALL_LOG_PATH = path.resolve(
+  (process.env.CALL_LOG_PATH || path.join(__dirname, 'data', 'recent-calls.json')).trim(),
+);
 const ENV_HOTSPOT_MODE = (process.env.HOTSPOT_MODE || '').trim().toLowerCase();
 const HOST_BIND = (process.env.HOST_BIND || '0.0.0.0').trim();
 
@@ -58,6 +61,57 @@ const NUMERIC_ID_RE = /^\d{4,10}$/;
 function sanitizeText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   return value.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, maxLen);
+}
+
+function normalizeCallTarget(
+  rawTalkgroup: unknown,
+  rawTarget: unknown,
+  rawCallType: unknown,
+  fallback?: { talkgroup: number; target?: string; callType?: 'group' | 'private' },
+): { talkgroup: number; target: string; callType: 'group' | 'private'; talkgroupName: string } {
+  const explicitType: 'group' | 'private' | undefined =
+    rawCallType === 'private' ? 'private' : rawCallType === 'group' ? 'group' : undefined;
+  const cleanedTarget = sanitizeText(rawTarget, 24).toUpperCase();
+  const numTg = Number(rawTalkgroup);
+  const hasValidNum = rawTalkgroup !== undefined && rawTalkgroup !== null && rawTalkgroup !== '' && Number.isFinite(numTg) && numTg >= 0 && numTg <= 16777215;
+
+  if (cleanedTarget) {
+    const isTgTarget = /^TG\s+\d+$/i.test(cleanedTarget);
+    const callType: 'group' | 'private' = explicitType ?? (isTgTarget ? 'group' : 'private');
+    const talkgroup = hasValidNum ? Math.round(numTg) : (isTgTarget ? Number(cleanedTarget.replace(/\D+/g, '')) : /^\d+$/.test(cleanedTarget) ? Number(cleanedTarget) : 0);
+    const talkgroupName =
+      callType === 'private' && talkgroup === 0
+        ? 'Private call'
+        : resolveTalkgroupName(talkgroup);
+    return { talkgroup, target: cleanedTarget, callType, talkgroupName };
+  }
+
+  if (hasValidNum) {
+    const talkgroup = Math.round(numTg);
+    const callType: 'group' | 'private' =
+      explicitType ?? (talkgroup === 0 || talkgroup === 9990 || talkgroup === 4000 ? 'private' : 'group');
+    const target =
+      talkgroup === 0
+        ? fallback?.target || 'Private'
+        : callType === 'private'
+          ? String(talkgroup)
+          : `TG ${talkgroup}`;
+    const talkgroupName =
+      callType === 'private' && talkgroup === 0
+        ? 'Private call'
+        : resolveTalkgroupName(talkgroup);
+    return { talkgroup, target, callType, talkgroupName };
+  }
+
+  const fbTg = fallback?.talkgroup ?? 0;
+  const fbType = fallback?.callType ?? (fbTg === 0 || fbTg === 9990 || fbTg === 4000 ? 'private' : 'group');
+  const fbTarget = fallback?.target || (fbTg > 0 ? (fbType === 'private' ? String(fbTg) : `TG ${fbTg}`) : 'Private');
+  return {
+    talkgroup: fbTg,
+    target: fbTarget,
+    callType: fbType,
+    talkgroupName: fbType === 'private' && fbTg === 0 ? 'Private call' : resolveTalkgroupName(fbTg),
+  };
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -429,6 +483,7 @@ function createSeedTelemetry(): TelemetryPoint[] {
       timestamp: now - i * 1000,
       ber: active ? +(0.18 + Math.random() * 0.85).toFixed(2) : 0,
       rssi: active ? Math.round(-76 - Math.random() * 22) : -120,
+      loss: active ? +(Math.random() * 0.9).toFixed(1) : 0,
       active,
       source: active ? (i % 28 < 14 ? 'Net' : 'RF') : null,
     });
@@ -474,11 +529,58 @@ function pushTelemetry(point: TelemetryPoint): void {
   broadcast({ type: 'telemetry', payload: { point } });
 }
 
+function isRealCallRecord(record: CallRecord): boolean {
+  return (
+    Boolean(record && typeof record.id === 'string' && typeof record.callsign === 'string') &&
+    !record.id.startsWith('seed-') &&
+    !record.id.startsWith('sample-') &&
+    !record.id.startsWith('test-')
+  );
+}
+
+function loadPersistedCalls(): CallRecord[] {
+  try {
+    if (!fs.existsSync(CALL_LOG_PATH)) return [];
+    const raw = fs.readFileSync(CALL_LOG_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is CallRecord => Boolean(item && typeof item === 'object') && isRealCallRecord(item as CallRecord))
+      .slice(0, MAX_RECENT_CALLS);
+  } catch (err) {
+    console.warn(`Could not read saved call log (${CALL_LOG_PATH}):`, err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+let saveCallsTimer: NodeJS.Timeout | null = null;
+function flushPersistedCalls(): void {
+  saveCallsTimer = null;
+  try {
+    const dir = path.dirname(CALL_LOG_PATH);
+    fs.mkdirSync(dir, { recursive: true });
+    const realCalls = state.recentCalls.filter(isRealCallRecord).slice(0, MAX_RECENT_CALLS);
+    const tmpPath = `${CALL_LOG_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(realCalls, null, 2), 'utf8');
+    fs.renameSync(tmpPath, CALL_LOG_PATH);
+  } catch (err) {
+    console.warn(`Could not save call log (${CALL_LOG_PATH}):`, err instanceof Error ? err.message : err);
+  }
+}
+
+function scheduleSaveCalls(): void {
+  if (saveCallsTimer) return;
+  saveCallsTimer = setTimeout(flushPersistedCalls, 400);
+}
+
 function pushCallRecord(record: CallRecord): void {
   if (state.recentCalls.some((c) => c.id === record.id)) return;
   state.recentCalls.unshift(record);
   if (state.recentCalls.length > MAX_RECENT_CALLS) {
     state.recentCalls.length = MAX_RECENT_CALLS;
+  }
+  if (isRealCallRecord(record)) {
+    scheduleSaveCalls();
   }
   broadcast({ type: 'call:end', payload: { record } });
 }
@@ -538,7 +640,8 @@ app.get('/api/hotspot/setup-info', (req: Request, res: Response) => {
 function clearSampleData(): void {
   state.active = null;
   state.radioState = 'idle';
-  state.recentCalls = state.recentCalls.filter((c) => !c.id.startsWith('seed-') && !c.id.startsWith('sample-'));
+  const existingReal = state.recentCalls.filter(isRealCallRecord);
+  state.recentCalls = existingReal.length > 0 ? existingReal : loadPersistedCalls();
   state.telemetry = [];
 }
 
@@ -634,7 +737,7 @@ app.post('/api/hotspot/ingest', (req: Request, res: Response) => {
     }
     const slot: TimeSlot = Number(body.slot) === 1 ? 1 : 2;
     const source: TrafficSource = body.source === 'RF' ? 'RF' : 'Net';
-    const talkgroup = Math.round(clampNumber(body.talkgroup, 1, 16777215, 91));
+    const dest = normalizeCallTarget(body.talkgroup, body.target, body.callType);
     const cachedOp = getCachedOperator(callsign);
     const meta = formatOperatorMeta(callsign, cachedOp, 'Live Station');
     const active: ActiveTransmission = {
@@ -643,19 +746,21 @@ app.post('/api/hotspot/ingest', (req: Request, res: Response) => {
       dmrId: Math.round(clampNumber(body.dmrId, 0, 999999999, meta.dmrId)),
       name: sanitizeText(body.name, 48) || meta.name,
       location: sanitizeText(body.location, 64) || meta.location,
-      talkgroup,
-      talkgroupName: resolveTalkgroupName(talkgroup),
+      talkgroup: dest.talkgroup,
+      talkgroupName: dest.talkgroupName,
+      target: dest.target,
+      callType: dest.callType,
       slot,
       source,
       startedAt: now,
-      ber: clampNumber(body.ber, 0, 100, source === 'RF' ? 0.6 : 0.1),
-      rssi: clampNumber(body.rssi, -150, -10, source === 'RF' ? -78 : -110),
+      ber: clampNumber(body.ber, 0, 100, 0),
+      rssi: body.rssi !== undefined && Number(body.rssi) < 0 ? clampNumber(body.rssi, -150, -10, 0) : 0,
       loss: clampNumber(body.loss, 0, 100, 0),
     };
     state.active = active;
     state.radioState = source === 'RF' ? 'tx' : 'rx';
     broadcast({ type: 'call:start', payload: { radioState: state.radioState, active } });
-    pushTelemetry({ timestamp: now, ber: active.ber, rssi: active.rssi, active: true, source });
+    pushTelemetry({ timestamp: now, ber: active.ber, rssi: active.rssi, loss: active.loss, active: true, source });
     if (!sanitizeText(body.name, 48) && !cachedOp) {
       enrichCallInBackground(callsign, 'Live Station');
     }
@@ -671,10 +776,17 @@ app.post('/api/hotspot/ingest', (req: Request, res: Response) => {
     }
     const slot: TimeSlot = Number(body.slot) === 1 ? 1 : 2;
     const source: TrafficSource = body.source === 'RF' ? 'RF' : 'Net';
-    const talkgroup = Math.round(clampNumber(body.talkgroup, 1, 16777215, 91));
+    const activeMatch = state.active && state.active.callsign === callsign ? state.active : null;
+    const dest = normalizeCallTarget(
+      body.talkgroup,
+      body.target,
+      body.callType,
+      activeMatch
+        ? { talkgroup: activeMatch.talkgroup, target: activeMatch.target, callType: activeMatch.callType }
+        : undefined,
+    );
     const cachedOp = getCachedOperator(callsign);
     const meta = formatOperatorMeta(callsign, cachedOp, 'Live Station');
-    const activeMatch = state.active && state.active.callsign === callsign ? state.active : null;
     const record: CallRecord = {
       id: sanitizeText(body.id, 64) || activeMatch?.id || `live-${now}-${callsign}`,
       timestamp: now,
@@ -682,20 +794,27 @@ app.post('/api/hotspot/ingest', (req: Request, res: Response) => {
       dmrId: Math.round(clampNumber(body.dmrId, 0, 999999999, activeMatch?.dmrId || meta.dmrId)),
       name: sanitizeText(body.name, 48) || (activeMatch && activeMatch.name !== callsign ? activeMatch.name : meta.name),
       location: sanitizeText(body.location, 64) || (activeMatch && activeMatch.location !== 'Live Station' ? activeMatch.location : meta.location),
-      talkgroup,
-      talkgroupName: resolveTalkgroupName(talkgroup),
+      talkgroup: dest.talkgroup,
+      talkgroupName: dest.talkgroupName,
+      target: dest.target,
+      callType: dest.callType,
       slot,
       source,
       durationSec: clampNumber(body.durationSec, 0.1, 3600, activeMatch ? (now - activeMatch.startedAt) / 1000 : 1.0),
       ber: clampNumber(body.ber, 0, 100, 0),
-      rssi: clampNumber(body.rssi, -150, -10, -108),
+      rssi:
+        body.rssi !== undefined &&
+        Number(body.rssi) < 0 &&
+        !(source === 'Net' && Number(body.rssi) === -108)
+          ? clampNumber(body.rssi, -150, -10, 0)
+          : 0,
       loss: clampNumber(body.loss, 0, 100, 0),
     };
     state.active = null;
     state.radioState = 'idle';
     pushCallRecord(record);
     broadcast({ type: 'health', payload: { health: state.health, lastIngestAt: state.lastIngestAt, ingestCount: state.ingestCount } });
-    pushTelemetry({ timestamp: now, ber: record.ber, rssi: record.rssi, active: true, source: record.source });
+    pushTelemetry({ timestamp: now, ber: record.ber, rssi: record.rssi, loss: record.loss, active: true, source: record.source });
     if (record.name === callsign && !cachedOp) {
       enrichCallInBackground(callsign, 'Live Station');
     }
@@ -733,7 +852,7 @@ app.post('/api/hotspot/test-event', (req: Request, res: Response) => {
     loss: 0,
   };
   pushCallRecord(record);
-  pushTelemetry({ timestamp: now, ber: 0.42, rssi: -74, active: true, source: 'RF' });
+  pushTelemetry({ timestamp: now, ber: 0.42, rssi: -74, loss: 0, active: true, source: 'RF' });
   res.json({ ok: true, record });
 });
 
@@ -831,27 +950,98 @@ app.get('/api/brandmeister/device', async (req: Request, res: Response) => {
     }
 
     const deviceId = Number(deviceRaw.id);
-    let talkgroups: BrandMeisterDevice['talkgroups'] = [];
+    const bmReadHeaders: Record<string, string> = { Accept: 'application/json' };
+    if (BRANDMEISTER_API_KEY) {
+      bmReadHeaders.Authorization = `Bearer ${BRANDMEISTER_API_KEY}`;
+    }
+
+    const toBmSlot = (val: unknown): BmSlot => {
+      const n = Number(val);
+      return n === 1 ? 1 : n === 2 ? 2 : 0;
+    };
+
+    const tgMap = new Map<string, BrandMeisterDevice['talkgroups'][number]>();
+    const addTg = (tgRaw: unknown, slotRaw: unknown, type: 'static' | 'dynamic') => {
+      const tgNum = Number(tgRaw);
+      if (!Number.isInteger(tgNum) || tgNum < 1 || tgNum > 16777215) return;
+      const slot = toBmSlot(slotRaw);
+      const key = `${tgNum}-${slot}`;
+      const existing = tgMap.get(key);
+      // Prefer "static" over "dynamic" if BrandMeister reports a talkgroup in both lists
+      if (!existing || type === 'static') {
+        tgMap.set(key, { talkgroup: tgNum, slot, type });
+      }
+    };
+
     if (Number.isInteger(deviceId) && deviceId > 0) {
-      const tgRes = await fetch(`https://api.brandmeister.network/v2/device/${encodeURIComponent(String(deviceId))}/talkgroup`, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(7000),
-      });
-      if (tgRes.ok) {
+      const encId = encodeURIComponent(String(deviceId));
+      const [tgRes, profileRes] = await Promise.all([
+        fetch(`https://api.brandmeister.network/v2/device/${encId}/talkgroup`, {
+          headers: bmReadHeaders,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+        fetch(`https://api.brandmeister.network/v2/device/${encId}/profile`, {
+          headers: bmReadHeaders,
+          signal: AbortSignal.timeout(7000),
+        }).catch(() => null),
+      ]);
+
+      if (tgRes && tgRes.ok) {
         const tgJson = await tgRes.json();
         if (Array.isArray(tgJson)) {
-          talkgroups = tgJson.slice(0, 40).map((t: Record<string, unknown>) => {
-            const rawSlot = Number(t.slot);
-            const slot: BmSlot = rawSlot === 0 ? 0 : rawSlot === 1 ? 1 : 2;
-            return {
-              talkgroup: Number(t.talkgroup ?? t.group ?? 0),
-              slot,
-              type: (t.type === 'dynamic' ? 'dynamic' : 'static') as 'static' | 'dynamic',
-            };
-          }).filter((t) => t.talkgroup > 0);
+          for (const item of tgJson.slice(0, 60)) {
+            if (!item || typeof item !== 'object') continue;
+            const t = item as Record<string, unknown>;
+            addTg(t.talkgroup ?? t.group ?? t.id, t.slot, t.type === 'dynamic' ? 'dynamic' : 'static');
+          }
+        }
+      }
+
+      if (profileRes && profileRes.ok) {
+        const prof = (await profileRes.json()) as Record<string, unknown>;
+        if (Array.isArray(prof.staticSubscriptions)) {
+          for (const item of prof.staticSubscriptions.slice(0, 60)) {
+            if (item && typeof item === 'object') {
+              const t = item as Record<string, unknown>;
+              addTg(t.talkgroup ?? t.group ?? t.id, t.slot, 'static');
+            }
+          }
+        }
+        if (Array.isArray(prof.timedSubscriptions)) {
+          for (const item of prof.timedSubscriptions.slice(0, 60)) {
+            if (item && typeof item === 'object') {
+              const t = item as Record<string, unknown>;
+              addTg(t.talkgroup ?? t.group ?? t.id, t.slot, 'static');
+            }
+          }
+        }
+        if (Array.isArray(prof.dynamicSubscriptions)) {
+          for (const item of prof.dynamicSubscriptions.slice(0, 60)) {
+            if (item && typeof item === 'object') {
+              const t = item as Record<string, unknown>;
+              addTg(t.talkgroup ?? t.group ?? t.id, t.slot, 'dynamic');
+            }
+          }
+        }
+        if (prof.autoStatic && typeof prof.autoStatic === 'object' && !Array.isArray(prof.autoStatic)) {
+          const a = prof.autoStatic as Record<string, unknown>;
+          addTg(a.talkgroup ?? a.group ?? a.id, a.slot ?? 0, 'dynamic');
+        } else if (Array.isArray(prof.autoStatic)) {
+          for (const item of prof.autoStatic.slice(0, 10)) {
+            if (item && typeof item === 'object') {
+              const a = item as Record<string, unknown>;
+              addTg(a.talkgroup ?? a.group ?? a.id, a.slot ?? 0, 'dynamic');
+            } else if (typeof item === 'number' || typeof item === 'string') {
+              addTg(item, 0, 'dynamic');
+            }
+          }
+        } else if (typeof prof.autoStatic === 'number' || typeof prof.autoStatic === 'string') {
+          addTg(prof.autoStatic, 0, 'dynamic');
         }
       }
     }
+
+    const talkgroups = Array.from(tgMap.values()).slice(0, 60);
 
     const result: BrandMeisterDevice = {
       id: deviceId,
@@ -874,6 +1064,24 @@ app.get('/api/brandmeister/device', async (req: Request, res: Response) => {
   }
 });
 
+async function formatBrandMeisterError(upstream: globalThis.Response): Promise<string> {
+  let detail = '';
+  try {
+    const text = await upstream.text();
+    if ((upstream.headers.get('content-type') || '').includes('application/json')) {
+      const parsed = JSON.parse(text) as { message?: unknown; error?: unknown; detail?: unknown };
+      detail = sanitizeText(parsed.message || parsed.error || parsed.detail, 140);
+    } else if (text.trim()) {
+      detail = sanitizeText(text.replace(/<[^>]+>/g, ' '), 120);
+    }
+  } catch {
+    // Ignore unreadable body
+  }
+  return detail
+    ? `BrandMeister returned status ${upstream.status}: ${detail}`
+    : `BrandMeister returned status ${upstream.status}.`;
+}
+
 // Optional BrandMeister static talkgroup management (only active when BRANDMEISTER_API_KEY env var is configured)
 app.post('/api/brandmeister/talkgroup', async (req: Request, res: Response) => {
   if (!BRANDMEISTER_API_KEY) {
@@ -883,7 +1091,7 @@ app.post('/api/brandmeister/talkgroup', async (req: Request, res: Response) => {
   const deviceId = String(req.body?.deviceId ?? '');
   const group = Number(req.body?.talkgroup);
   const rawSlot = Number(req.body?.slot);
-  const slot: BmSlot = rawSlot === 0 ? 0 : rawSlot === 1 ? 1 : 2;
+  const slot: BmSlot = rawSlot === 1 ? 1 : rawSlot === 2 ? 2 : 0;
   if (!NUMERIC_ID_RE.test(deviceId) || !Number.isInteger(group) || group < 1 || group > 16777215) {
     res.status(400).json({ error: 'Invalid deviceId or talkgroup number.' });
     return;
@@ -899,7 +1107,7 @@ app.post('/api/brandmeister/talkgroup', async (req: Request, res: Response) => {
       signal: AbortSignal.timeout(7000),
     });
     if (!upstream.ok) {
-      res.status(502).json({ error: `BrandMeister returned status ${upstream.status}.` });
+      res.status(502).json({ error: await formatBrandMeisterError(upstream) });
       return;
     }
     res.json({ ok: true });
@@ -915,7 +1123,7 @@ app.delete('/api/brandmeister/talkgroup/:deviceId/:slot/:group', async (req: Req
   }
   const deviceId = String(req.params.deviceId ?? '');
   const rawSlot = Number(req.params.slot);
-  const slot: BmSlot = rawSlot === 0 ? 0 : rawSlot === 1 ? 1 : 2;
+  const slot: BmSlot = rawSlot === 1 ? 1 : rawSlot === 2 ? 2 : 0;
   const group = Number(req.params.group);
   if (!NUMERIC_ID_RE.test(deviceId) || !Number.isInteger(group) || group < 1 || group > 16777215) {
     res.status(400).json({ error: 'Invalid parameters.' });
@@ -931,7 +1139,7 @@ app.delete('/api/brandmeister/talkgroup/:deviceId/:slot/:group', async (req: Req
       },
     );
     if (!upstream.ok) {
-      res.status(502).json({ error: `BrandMeister returned status ${upstream.status}.` });
+      res.status(502).json({ error: await formatBrandMeisterError(upstream) });
       return;
     }
     res.json({ ok: true });
@@ -969,7 +1177,7 @@ app.post('/api/brandmeister/drop', async (req: Request, res: Response) => {
       },
     );
     if (!upstream.ok) {
-      res.status(502).json({ error: `BrandMeister returned status ${upstream.status}.` });
+      res.status(502).json({ error: await formatBrandMeisterError(upstream) });
       return;
     }
     res.json({ ok: true });
@@ -996,11 +1204,12 @@ setInterval(() => {
           timestamp: now,
           ber: state.active.ber,
           rssi: state.active.rssi,
+          loss: state.active.loss,
           active: true,
           source: state.active.source,
         });
       } else {
-        pushTelemetry({ timestamp: now, ber: 0, rssi: -120, active: false, source: null });
+        pushTelemetry({ timestamp: now, ber: 0, rssi: 0, loss: 0, active: false, source: null });
       }
     }
     return;
@@ -1042,7 +1251,7 @@ setInterval(() => {
       state.radioState = 'idle';
       sampleNextCallAt = now + 3000 + Math.floor(Math.random() * 5500);
       pushCallRecord(record);
-      pushTelemetry({ timestamp: now, ber: 0, rssi: -120, active: false, source: null });
+      pushTelemetry({ timestamp: now, ber: 0, rssi: -120, loss: 0, active: false, source: null });
     } else {
       const jitterBer = state.active.source === 'RF' ? 0.45 : 0.12;
       state.active.ber = +clampNumber(state.active.ber + (Math.random() - 0.5) * jitterBer, 0.02, 4.8, 0.25).toFixed(2);
@@ -1053,6 +1262,7 @@ setInterval(() => {
         timestamp: now,
         ber: state.active.ber,
         rssi: state.active.rssi,
+        loss: state.active.loss,
         active: true,
         source: state.active.source,
       });
@@ -1060,7 +1270,7 @@ setInterval(() => {
     return;
   }
 
-  pushTelemetry({ timestamp: now, ber: 0, rssi: -120, active: false, source: null });
+  pushTelemetry({ timestamp: now, ber: 0, rssi: -120, loss: 0, active: false, source: null });
 
   if (now >= sampleNextCallAt) {
     const station = SAMPLE_STATIONS[sampleIndex % SAMPLE_STATIONS.length];
@@ -1090,14 +1300,14 @@ setInterval(() => {
 
 // --- Read-Only Local Pi-Star / WPSD MMDVM Log Watcher (used when mode === 'local') ---
 const MMDVM_LOG_NAME_RE = /^MMDVM-\d{4}-\d{2}-\d{2}\.log$/;
-const LOCAL_START_RE = /DMR Slot ([12]), received (RF|network) (?:voice header|late entry) from ([A-Z0-9]+) to TG (\d+)/;
-const LOCAL_END_RE = /DMR Slot ([12]), received (RF|network) (?:end of voice transmission|transmission lost)(?: from ([A-Z0-9]+) to TG (\d+))?,?\s*([\d.]+) seconds(?:,\s*([\d.]+)% packet loss)?(?:,\s*BER:\s*([\d.]+)%?)?(?:,\s*RSSI:\s*(-?\d+)\/(-?\d+)\/(-?\d+)\s*dBm)?/;
+const LOCAL_START_RE = /DMR Slot ([12]), received (RF|network) (?:voice header|late entry) from ([A-Z0-9]+) to (TG )?([A-Z0-9]+)/;
+const LOCAL_END_RE = /DMR Slot ([12]), received (RF|network) (?:end of voice transmission|transmission lost)(?: from ([A-Z0-9]+) to (TG )?([A-Z0-9]+))?,?\s*([\d.]+) seconds(?:,\s*([\d.]+)% packet loss)?(?:,\s*BER:\s*([\d.]+)%?)?(?:,\s*RSSI:\s*(-?\d+)\/(-?\d+)\/(-?\d+)\s*dBm)?/;
 const LOCAL_WATCHDOG_RE = /DMR Slot ([12]), (RF|network) watchdog has expired,\s*([\d.]+) seconds(?:,\s*([\d.]+)% packet loss)?(?:,\s*BER:\s*([\d.]+)%?)?/;
 
 let localLogFile: string | null = null;
 let localByteOffset = 0;
 let localRemainder = '';
-const localActiveBySlot = new Map<TimeSlot, { callsign: string; source: TrafficSource; talkgroup: number; startedAt: number }>();
+const localActiveBySlot = new Map<TimeSlot, { callsign: string; source: TrafficSource; talkgroup: number; target: string; callType: 'group' | 'private'; startedAt: number }>();
 
 function getLanUrls(): string[] {
   const urls: string[] = [];
@@ -1252,9 +1462,22 @@ function processLocalMmdvmLine(line: string): void {
     const slot: TimeSlot = startMatch[1] === '1' ? 1 : 2;
     const source: TrafficSource = startMatch[2] === 'RF' ? 'RF' : 'Net';
     const callsign = sanitizeText(startMatch[3], 12).toUpperCase();
-    const talkgroup = Math.round(clampNumber(Number(startMatch[4]), 1, 16777215, 91));
+    const isTg = Boolean(startMatch[4]);
+    const destRaw = sanitizeText(startMatch[5], 16).toUpperCase();
     if (!CALLSIGN_RE.test(callsign)) return;
-    localActiveBySlot.set(slot, { callsign, source, talkgroup, startedAt: now });
+    const dest = normalizeCallTarget(
+      isTg || /^\d+$/.test(destRaw) ? Number(destRaw) : 0,
+      isTg ? `TG ${destRaw}` : destRaw,
+      isTg ? 'group' : 'private',
+    );
+    localActiveBySlot.set(slot, {
+      callsign,
+      source,
+      talkgroup: dest.talkgroup,
+      target: dest.target,
+      callType: dest.callType,
+      startedAt: now,
+    });
     state.lastIngestAt = now;
     state.ingestCount += 1;
     const cachedOp = getCachedOperator(callsign);
@@ -1265,19 +1488,21 @@ function processLocalMmdvmLine(line: string): void {
       dmrId: meta.dmrId,
       name: meta.name,
       location: meta.location,
-      talkgroup,
-      talkgroupName: resolveTalkgroupName(talkgroup),
+      talkgroup: dest.talkgroup,
+      talkgroupName: dest.talkgroupName,
+      target: dest.target,
+      callType: dest.callType,
       slot,
       source,
       startedAt: now,
       ber: 0,
-      rssi: source === 'RF' ? -75 : -108,
+      rssi: 0,
       loss: 0,
     };
     state.active = active;
     state.radioState = source === 'RF' ? 'tx' : 'rx';
     broadcast({ type: 'call:start', payload: { radioState: state.radioState, active } });
-    pushTelemetry({ timestamp: now, ber: active.ber, rssi: active.rssi, active: true, source });
+    pushTelemetry({ timestamp: now, ber: active.ber, rssi: active.rssi, loss: active.loss, active: true, source });
     if (!cachedOp) {
       enrichCallInBackground(callsign, 'Local MMDVM Log');
     }
@@ -1292,11 +1517,20 @@ function processLocalMmdvmLine(line: string): void {
     localActiveBySlot.delete(slot);
     const callsign = sanitizeText(endMatch[3] || prev?.callsign || '', 12).toUpperCase();
     if (!CALLSIGN_RE.test(callsign)) return;
-    const talkgroup = Math.round(clampNumber(endMatch[4] ? Number(endMatch[4]) : prev?.talkgroup ?? 91, 1, 16777215, 91));
-    const durationSec = clampNumber(Number(endMatch[5]), 0.1, 3600, 1.0);
-    const loss = clampNumber(endMatch[6] ? Number(endMatch[6]) : 0, 0, 100, 0);
-    const ber = clampNumber(endMatch[7] ? Number(endMatch[7]) : 0, 0, 100, 0);
-    const rssi = clampNumber(endMatch[10] ? Number(endMatch[10]) : -108, -150, -10, -108);
+    const hasEndDest = Boolean(endMatch[5]);
+    const isTg = Boolean(endMatch[4]);
+    const destRaw = sanitizeText(endMatch[5] || '', 16).toUpperCase();
+    const dest = hasEndDest
+      ? normalizeCallTarget(
+          isTg || /^\d+$/.test(destRaw) ? Number(destRaw) : 0,
+          isTg ? `TG ${destRaw}` : destRaw,
+          isTg ? 'group' : 'private',
+        )
+      : normalizeCallTarget(prev?.talkgroup, prev?.target, prev?.callType);
+    const durationSec = clampNumber(Number(endMatch[6]), 0.1, 3600, 1.0);
+    const loss = clampNumber(endMatch[7] ? Number(endMatch[7]) : 0, 0, 100, 0);
+    const ber = clampNumber(endMatch[8] ? Number(endMatch[8]) : 0, 0, 100, 0);
+    const rssi = endMatch[11] ? clampNumber(Number(endMatch[11]), -150, -10, 0) : 0;
     state.lastIngestAt = now;
     state.ingestCount += 1;
     state.active = null;
@@ -1310,8 +1544,10 @@ function processLocalMmdvmLine(line: string): void {
       dmrId: meta.dmrId,
       name: meta.name,
       location: meta.location,
-      talkgroup,
-      talkgroupName: resolveTalkgroupName(talkgroup),
+      talkgroup: dest.talkgroup,
+      talkgroupName: dest.talkgroupName,
+      target: dest.target,
+      callType: dest.callType,
       slot,
       source,
       durationSec,
@@ -1320,7 +1556,7 @@ function processLocalMmdvmLine(line: string): void {
       loss,
     };
     pushCallRecord(record);
-    pushTelemetry({ timestamp: now, ber, rssi, active: true, source });
+    pushTelemetry({ timestamp: now, ber, rssi, loss, active: true, source });
     if (!cachedOp) {
       enrichCallInBackground(callsign, 'Local MMDVM Log');
     }
@@ -1349,15 +1585,17 @@ function processLocalMmdvmLine(line: string): void {
       name: prev.callsign,
       location: 'Local MMDVM Log',
       talkgroup: prev.talkgroup,
-      talkgroupName: resolveTalkgroupName(prev.talkgroup),
+      talkgroupName: prev.callType === 'private' && prev.talkgroup === 0 ? 'Private call' : resolveTalkgroupName(prev.talkgroup),
+      target: prev.target,
+      callType: prev.callType,
       slot,
       source,
       durationSec,
       ber,
-      rssi: -108,
+      rssi: 0,
       loss,
     });
-    pushTelemetry({ timestamp: now, ber, rssi: -108, active: false, source: null });
+    pushTelemetry({ timestamp: now, ber, rssi: 0, loss, active: false, source: null });
   }
 }
 
@@ -1419,7 +1657,7 @@ if (ENV_HOTSPOT_MODE === 'local' || (!ENV_HOTSPOT_MODE && startupLocal.available
   state.mode = 'local';
   state.active = null;
   state.radioState = 'idle';
-  state.recentCalls = [];
+  state.recentCalls = loadPersistedCalls();
   state.telemetry = [];
   resetLocalTailToEnd();
   applyLocalIniAndHealth();
@@ -1427,6 +1665,8 @@ if (ENV_HOTSPOT_MODE === 'local' || (!ENV_HOTSPOT_MODE && startupLocal.available
   state.mode = 'bridge';
   state.active = null;
   state.radioState = 'idle';
+  state.recentCalls = loadPersistedCalls();
+  state.telemetry = [];
 }
 
 async function start() {

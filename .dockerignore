@@ -6,3 +6,5 @@ dist
 .git
 *.log
 data/*.csv
+data/*.json
+data/*.tmp

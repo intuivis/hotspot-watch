@@ -54,7 +54,7 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
     const berLineColor = '#0EA5E9';
     const berFillTop = isDark ? 'rgba(14, 165, 233, 0.22)' : 'rgba(14, 165, 233, 0.14)';
     const berFillBottom = 'rgba(14, 165, 233, 0.0)';
-    const rssiLineColor = '#F59E0B';
+    const lossLineColor = '#F59E0B';
     const alertColor = '#EF4444';
 
     ctx.fillStyle = bgColor;
@@ -65,8 +65,10 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
       Math.ceil((berAlertThreshold + 0.5) * 2) / 2,
       ...points.map((p) => (Number.isFinite(p.ber) ? p.ber + 0.3 : 0)),
     );
-    const minRssi = -130;
-    const maxRssi = -50;
+    const maxLoss = Math.max(
+      2,
+      Math.ceil(Math.max(0, ...points.map((p) => (Number.isFinite(p.loss) ? p.loss + 0.3 : 0)))),
+    );
 
     // Horizontal coordinate grid lines (4 intervals)
     ctx.font = '10px "JetBrains Mono", monospace';
@@ -85,9 +87,9 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
       ctx.textBaseline = 'middle';
       ctx.fillText(`${berTick}%`, padL - 6, y);
 
-      const rssiTick = Math.round(maxRssi - ((maxRssi - minRssi) * i) / 4);
+      const lossTick = ((maxLoss * (4 - i)) / 4).toFixed(1);
       ctx.textAlign = 'left';
-      ctx.fillText(`${rssiTick}`, padL + plotW + 6, y);
+      ctx.fillText(`${lossTick}%`, padL + plotW + 6, y);
     }
 
     // Vertical grid lines (time ticks)
@@ -131,7 +133,8 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
 
     const xFor = (i: number) => padL + (plotW * i) / (points.length - 1);
     const yBer = (v: number) => padT + plotH * (1 - Math.min(1, Math.max(0, v / maxBer)));
-    const yRssi = (v: number) => padT + plotH * (1 - Math.min(1, Math.max(0, (v - minRssi) / (maxRssi - minRssi))));
+    const yLoss = (v: number) =>
+      padT + plotH * (1 - Math.min(1, Math.max(0, (Number.isFinite(v) ? v : 0) / maxLoss)));
 
     // Active carrier tint bands behind traces
     const stepW = plotW / (points.length - 1);
@@ -175,7 +178,22 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
     }
     ctx.stroke();
 
-    // Highlight active non-zero BER spikes so brief RF measurements stand out
+    // Packet Loss dashed line
+    ctx.save();
+    ctx.beginPath();
+    ctx.strokeStyle = lossLineColor;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    for (let i = 0; i < points.length; i += 1) {
+      const x = xFor(i);
+      const y = yLoss(points[i].loss ?? 0);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Highlight active non-zero BER spikes
     for (let i = 0; i < points.length; i += 1) {
       if (!points[i].active || points[i].ber <= 0) continue;
       ctx.fillStyle = points[i].ber > berAlertThreshold ? alertColor : berLineColor;
@@ -184,27 +202,22 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
       ctx.fill();
     }
 
-    // RSSI dashed line
-    ctx.save();
-    ctx.beginPath();
-    ctx.strokeStyle = rssiLineColor;
-    ctx.lineWidth = 1.35;
-    ctx.setLineDash([3, 3]);
+    // Highlight active non-zero Packet Loss spikes
     for (let i = 0; i < points.length; i += 1) {
-      const x = xFor(i);
-      const y = yRssi(points[i].rssi);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      const lv = points[i].loss ?? 0;
+      if (!points[i].active || lv <= 0) continue;
+      ctx.fillStyle = lossLineColor;
+      ctx.beginPath();
+      ctx.arc(xFor(i), yLoss(lv), 2.5, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.stroke();
-    ctx.restore();
 
     // Hover crosshair
     if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < points.length) {
       const pt = points[hoverIdx];
       const hx = xFor(hoverIdx);
       const hyBer = yBer(pt.ber);
-      const hyRssi = yRssi(pt.rssi);
+      const hyLoss = yLoss(pt.loss ?? 0);
 
       ctx.strokeStyle = isDark ? 'rgba(226, 232, 240, 0.35)' : 'rgba(15, 23, 42, 0.25)';
       ctx.lineWidth = 1;
@@ -218,9 +231,9 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
       ctx.arc(hx, hyBer, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = rssiLineColor;
+      ctx.fillStyle = lossLineColor;
       ctx.beginPath();
-      ctx.arc(hx, hyRssi, 3.5, 0, Math.PI * 2);
+      ctx.arc(hx, hyLoss, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }, [points, dims, berAlertThreshold, theme, hoverIdx]);
@@ -247,7 +260,7 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
           <span className="font-medium text-slate-900 dark:text-slate-100">Signal trace</span>
           <span className="text-slate-400 dark:text-slate-600" aria-hidden="true">·</span>
           <span className="text-sky-600 dark:text-sky-400 font-mono tabular-nums">BER %</span>
-          <span className="text-amber-600 dark:text-amber-400 font-mono tabular-nums">RSSI dBm</span>
+          <span className="text-amber-600 dark:text-amber-400 font-mono tabular-nums">Loss %</span>
         </div>
         {readout && (
           <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
@@ -257,7 +270,9 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
               {readout.ber.toFixed(2)}%
             </span>
             <span aria-hidden="true">·</span>
-            <span className="text-amber-600 dark:text-amber-400">{Math.round(readout.rssi)} dBm</span>
+            <span className="text-amber-600 dark:text-amber-400">
+              {(readout.loss ?? 0).toFixed(1)}% loss
+            </span>
           </div>
         )}
       </div>
@@ -271,13 +286,13 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
           className="absolute inset-0 block w-full h-full cursor-crosshair"
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setHoverIdx(null)}
-          aria-label="Real-time BER percentage and RSSI dBm oscilloscope trace"
+          aria-label="Real-time BER percentage and packet loss percentage trace"
         />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
         <span className="font-mono tabular-nums">
-          90s window · Alert line {berAlertThreshold.toFixed(1)}% BER · Net calls report 0.0% BER
+          90s window · Alert line {berAlertThreshold.toFixed(1)}% BER · Loss % (right axis)
         </span>
         <span>{hovered ? 'Inspecting sample' : 'Hover trace to inspect'}</span>
       </div>

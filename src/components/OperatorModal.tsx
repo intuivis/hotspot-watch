@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Search, X } from 'lucide-react';
 import type { CallRecord, RadioIdUser } from '../types/dmr.ts';
-import { formatClockTime, formatDuration, sanitizeCallsign } from '../lib/dmrData.ts';
+import { formatClockTime, formatDuration, formatRssi, formatTarget, sanitizeCallsign } from '../lib/dmrData.ts';
 
 interface OperatorModalProps {
   query: string;
@@ -123,7 +123,7 @@ export function OperatorModal({ query, record, onClose }: OperatorModalProps) {
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               <span>ID {record.dmrId || '—'}</span>
               <span aria-hidden="true">·</span>
-              <span>TG {record.talkgroup} {record.talkgroupName}</span>
+              <span>{formatTarget(record)} {record.talkgroupName}</span>
               <span aria-hidden="true">·</span>
               <span>TS{record.slot}</span>
               <span aria-hidden="true">·</span>
@@ -131,14 +131,14 @@ export function OperatorModal({ query, record, onClose }: OperatorModalProps) {
               <span aria-hidden="true">·</span>
               <span>BER {record.ber.toFixed(2)}%</span>
               <span aria-hidden="true">·</span>
-              <span>RSSI {Math.round(record.rssi)} dBm</span>
+              <span>RSSI {formatRssi(record.rssi)}</span>
             </div>
           </div>
         )}
 
         <div className="mt-5 min-h-[120px]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">RadioID Information</span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">RadioID directory result</span>
             {cached && <span className="text-[11px] text-slate-400">Cached</span>}
           </div>
 
@@ -193,7 +193,20 @@ export function OperatorModal({ query, record, onClose }: OperatorModalProps) {
           )}
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-3 pt-4 dark:border-slate-800">
+        <div className="mt-5 flex items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+          {safeCall ? (
+            <a
+              href={`https://www.qrz.com/db/${encodeURIComponent(safeCall)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap"
+            >
+              Open {safeCall} on QRZ.com
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

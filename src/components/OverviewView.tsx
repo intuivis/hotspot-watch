@@ -5,6 +5,8 @@ import {
   formatClockTime,
   formatDuration,
   formatRelativeAge,
+  formatRssi,
+  formatTarget,
   formatTemp,
   formatUptime,
 } from '../lib/dmrData.ts';
@@ -60,6 +62,7 @@ export function OverviewView({
 
     const tgCounts = new Map<number, { tg: number; name: string; seconds: number; count: number }>();
     for (const c of recentCalls.slice(0, 60)) {
+      if (c.talkgroup <= 0) continue;
       const prev = tgCounts.get(c.talkgroup) || {
         tg: c.talkgroup,
         name: c.talkgroupName,
@@ -77,6 +80,20 @@ export function OverviewView({
 
     return { avgBer, peakBer, rfCount, sampleCount: windowCalls.length, topTgs, maxTgSec };
   }, [recentCalls]);
+
+  const rfCalls = useMemo(
+    () =>
+      recentCalls
+        .filter(
+          (c) =>
+            c.source === 'RF' &&
+            !c.id.startsWith('seed-') &&
+            !c.id.startsWith('sample-') &&
+            !c.id.startsWith('test-'),
+        )
+        .slice(0, 10),
+    [recentCalls],
+  );
 
   const activeStateLabel =
     radioState === 'tx'
@@ -211,7 +228,7 @@ export function OverviewView({
                   {activeStateLabel}
                 </span>
                 <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {active ? `TS${active.slot} · TG ${active.talkgroup}` : `CC ${health.colorCode} · ${health.duplexMode}`}
+                  {active ? `TS${active.slot} · ${formatTarget(active)}` : `CC ${health.colorCode} · ${health.duplexMode}`}
                 </span>
               </div>
 
@@ -229,7 +246,7 @@ export function OverviewView({
                   >
                     {active.callsign}
                   </button>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-md text-slate-600 dark:text-slate-300">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300">
                     {active.name && active.name.toUpperCase() !== active.callsign.toUpperCase() && (
                       <>
                         <span>{active.name}</span>
@@ -240,7 +257,7 @@ export function OverviewView({
                     {active.dmrId > 0 && (
                       <>
                         <span className="text-slate-400 dark:text-slate-600" aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-md text-slate-500 dark:text-slate-400">
+                        <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
                           {active.dmrId}
                         </span>
                       </>
@@ -258,10 +275,10 @@ export function OverviewView({
               ) : (
                 <div className="mt-5">
                   <div className="font-mono text-4xl sm:text-5xl font-semibold tracking-tight leading-none text-slate-400 dark:text-slate-600">
-                    Standby
+                    Listening
                   </div>
                   <div className="mt-2.5 text-sm text-slate-600 dark:text-slate-400">
-                    Monitoring {health.masterServer} on {health.rxFreqMhz.toFixed(4)} MHz
+                    DMR Network {health.masterServer} on {health.rxFreqMhz.toFixed(4)} MHz
                   </div>
                   <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                     {mode === 'bridge' && forwarderStatus === 'waiting' ? (
@@ -319,7 +336,7 @@ export function OverviewView({
               <div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">RSSI</div>
                 <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                  {active ? `${Math.round(active.rssi)} dBm` : '—'}
+                  {active && active.rssi < 0 ? `${Math.round(active.rssi)} dBm` : '—'}
                 </div>
               </div>
             </div>
@@ -387,10 +404,11 @@ export function OverviewView({
         </div>
       </section>
 
-      {/* Secondary Split: Recent Traffic Table + Talkgroup Breakdown / Hardware Health */}
+      {/* Secondary Split: Recent Traffic + Local RF Activity / Talkgroup Breakdown & Hardware Health */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-8 space-y-6">
         {/* Recent Last Heard */}
-        <section className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151D] overflow-hidden">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151D] overflow-hidden">
           <div className="px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Recent traffic</h2>
@@ -415,10 +433,11 @@ export function OverviewView({
                   <th className="py-2.5 pl-6 pr-3 font-medium">Time</th>
                   <th className="py-2.5 px-3 font-medium">Callsign</th>
                   <th className="py-2.5 px-3 font-medium hidden sm:table-cell">Station</th>
-                  <th className="py-2.5 px-3 font-medium">Talkgroup</th>
+                  <th className="py-2.5 px-3 font-medium">Target</th>
                   <th className="py-2.5 px-3 font-medium">Slot</th>
                   <th className="py-2.5 px-3 font-medium">Src</th>
                   <th className="py-2.5 px-3 font-medium text-right">Dur</th>
+                  <th className="py-2.5 px-3 font-medium text-right hidden md:table-cell">Loss</th>
                   <th className="py-2.5 pl-3 pr-6 font-medium text-right">BER</th>
                 </tr>
               </thead>
@@ -426,6 +445,12 @@ export function OverviewView({
                 {recentCalls.slice(0, 10).map((c) => {
                   const mine = isMyCall(c.callsign);
                   const highBer = c.ber > prefs.berAlertThreshold;
+                  const stationLabel =
+                    c.callsign === '9990'
+                      ? 'Parrot Echo Test'
+                      : c.callsign === '4000'
+                        ? 'Disconnect TG'
+                        : `${c.name} · ${c.location}`;
                   return (
                     <tr
                       key={c.id}
@@ -445,10 +470,10 @@ export function OverviewView({
                         {c.callsign}
                       </td>
                       <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 hidden sm:table-cell truncate max-w-[170px]">
-                        {c.name} · {c.location}
+                        {stationLabel}
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {c.talkgroup}
+                        {formatTarget(c)}
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         TS{c.slot}
@@ -466,6 +491,15 @@ export function OverviewView({
                         {formatDuration(c.durationSec)}
                       </td>
                       <td
+                        className={`py-2.5 px-3 font-mono tabular-nums text-right hidden md:table-cell whitespace-nowrap ${
+                          c.loss > 0
+                            ? 'text-amber-600 dark:text-amber-400 font-medium'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {c.loss.toFixed(0)}%
+                      </td>
+                      <td
                         className={`py-2.5 pl-3 pr-6 font-mono tabular-nums text-right whitespace-nowrap ${
                           highBer
                             ? 'text-rose-600 dark:text-rose-400 font-semibold'
@@ -479,7 +513,7 @@ export function OverviewView({
                 })}
                 {recentCalls.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={9} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
                       No calls logged yet.
                     </td>
                   </tr>
@@ -488,6 +522,98 @@ export function OverviewView({
             </table>
           </div>
         </section>
+
+        {/* Local RF Activity (direct from local radio) */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151D] overflow-hidden">
+          <div className="px-6 py-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Local RF activity</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Direct transmissions from your radio · BER &amp; RSSI when reported by modem
+              </p>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              {rfCalls.length} recent
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 pl-6 pr-3 font-medium">Time</th>
+                  <th className="py-2.5 px-3 font-medium">Mode</th>
+                  <th className="py-2.5 px-3 font-medium">Callsign</th>
+                  <th className="py-2.5 px-3 font-medium">Target</th>
+                  <th className="py-2.5 px-3 font-medium">Source</th>
+                  <th className="py-2.5 px-3 font-medium text-right">Duration</th>
+                  <th className="py-2.5 px-3 font-medium text-right">BER</th>
+                  <th className="py-2.5 pl-3 pr-6 font-medium text-right">RSSI</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                {rfCalls.map((c) => {
+                  const mine = isMyCall(c.callsign);
+                  const highBer = c.ber > prefs.berAlertThreshold;
+                  return (
+                    <tr
+                      key={`rf-${c.id}`}
+                      onClick={() => onInspectCall(c)}
+                      className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td className="py-2.5 pl-6 pr-3 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {formatClockTime(c.timestamp)}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        DMR TS{c.slot}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 font-mono font-semibold whitespace-nowrap ${
+                          mine
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {c.callsign}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        {formatTarget(c)}
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                        {c.source}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        {formatDuration(c.durationSec)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 font-mono tabular-nums text-right whitespace-nowrap ${
+                          highBer
+                            ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {c.ber.toFixed(2)}%
+                      </td>
+                      <td className="py-2.5 pl-3 pr-6 font-mono tabular-nums text-right text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                        {formatRssi(c.rssi)}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {rfCalls.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-10 px-6 text-center text-slate-500 dark:text-slate-400">
+                      {mode === 'sample'
+                        ? 'Preview mode — real RF transmissions from your radio appear here once connected.'
+                        : 'No local RF transmissions logged yet. Key up your radio to capture duration, BER, and RSSI.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        </div>
 
         {/* Right Column: Talkgroup Activity & Hardware Details */}
         <aside className="lg:col-span-4 space-y-6">

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Download, Search } from 'lucide-react';
 import type { CallRecord, UserPreferences } from '../types/dmr.ts';
-import { exportCallsToCsv, formatClockTime, formatDuration } from '../lib/dmrData.ts';
+import { exportCallsToCsv, formatClockTime, formatDuration, formatRssi, formatTarget } from '../lib/dmrData.ts';
 
 interface TrafficViewProps {
   calls: CallRecord[];
@@ -26,6 +26,7 @@ export function TrafficView({ calls, prefs, onInspectCall, onOpenLookup }: Traff
         c.name.toLowerCase().includes(q) ||
         c.location.toLowerCase().includes(q) ||
         String(c.talkgroup).includes(q) ||
+        (c.target ? c.target.toLowerCase().includes(q) : false) ||
         c.talkgroupName.toLowerCase().includes(q) ||
         String(c.dmrId).includes(q)
       );
@@ -135,7 +136,7 @@ export function TrafficView({ calls, prefs, onInspectCall, onOpenLookup }: Traff
                 <th className="py-2.5 px-3 font-medium">Callsign</th>
                 <th className="py-2.5 px-3 font-medium hidden md:table-cell">DMR ID</th>
                 <th className="py-2.5 px-3 font-medium hidden sm:table-cell">Operator</th>
-                <th className="py-2.5 px-3 font-medium">Talkgroup</th>
+                <th className="py-2.5 px-3 font-medium">Target</th>
                 <th className="py-2.5 px-3 font-medium">Slot</th>
                 <th className="py-2.5 px-3 font-medium">Source</th>
                 <th className="py-2.5 px-3 font-medium text-right">Duration</th>
@@ -173,10 +174,12 @@ export function TrafficView({ calls, prefs, onInspectCall, onOpenLookup }: Traff
                       {c.name} · {c.location}
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{c.talkgroup}</span>
-                      <span className="ml-1.5 text-slate-500 dark:text-slate-400 hidden xl:inline">
-                        {c.talkgroupName}
-                      </span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">{formatTarget(c)}</span>
+                      {c.talkgroupName && (
+                        <span className="ml-1.5 text-slate-500 dark:text-slate-400 hidden xl:inline">
+                          {c.talkgroupName}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       TS{c.slot}
@@ -203,7 +206,7 @@ export function TrafficView({ calls, prefs, onInspectCall, onOpenLookup }: Traff
                       {c.ber.toFixed(2)}%
                     </td>
                     <td className="py-2.5 px-3 font-mono tabular-nums text-right text-slate-500 dark:text-slate-400 hidden lg:table-cell whitespace-nowrap">
-                      {Math.round(c.rssi)} dBm
+                      {formatRssi(c.rssi)}
                     </td>
                     <td className="py-2.5 pl-3 pr-6 font-mono tabular-nums text-right text-slate-500 dark:text-slate-400 hidden lg:table-cell whitespace-nowrap">
                       {c.loss.toFixed(1)}%
