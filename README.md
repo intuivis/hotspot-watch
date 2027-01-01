@@ -8,11 +8,11 @@ No BrandMeister API key is required to monitor your local traffic — everything
 
 ## Features
 
-- **Live RF Stage & Dual-Trace Signal Scope:** Active callsign, talkgroup, timeslot, RF vs. Net indicator, live call duration, and real-time BER (%) & RSSI (dBm) canvas trace with hover crosshair.
+- **Live RF Stage & Dual-Trace Signal Scope:** Active callsign, talkgroup, timeslot, RF vs. Net indicator, live call duration, and real-time BER (%), Packet Loss % canvas trace with hover crosshair.
 - **Traffic Log & Export:** Searchable, filterable Last Heard log (`RF`/`Net`, `TS1`/`TS2`) with formula-safe CSV export.
 - **RadioID Lookup:** Instant offline operator names, locations, and DMR IDs using RadioID's free `data/user.csv` file, plus click-to-lookup via `radioid.net`.
 - **Talkgroups:** Save favorites, static, and dynamic talkgroups locally, with optional BrandMeister API v2 static talkgroup sync.
-- **Three Data Modes:**
+- **Three Implementation Options:**
   - `LAN bridge` — Receives live HTTP packets from the single-file `scripts/hotspot_forwarder.py` running on your Pi-Star (ideal for **Pi Zero W / `armv6l`** hotspots while Hotspot Watch runs on another LAN computer).
   - `Local log` — Reads `/var/log/pi-star/MMDVM-*.log` and `/etc/mmdvmhost` directly in read-only mode (ideal when running on a Pi 3/4/5 with 1 GB+ RAM, or with read-only Docker volume mounts).
   - `Sample feed` — Generates preview traffic before a hotspot is connected.
