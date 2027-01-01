@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Menu, X } from 'lucide-react';
 import type {
   AppView,
   BmSlot,
@@ -85,6 +86,7 @@ export default function App() {
     return p.myDmrId || p.myCallsign || '';
   });
   const [setupInfo, setSetupInfo] = useState<SetupInfo | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [lookupState, setLookupState] = useState<{ open: boolean; query: string; record: CallRecord | null }>({
     open: false,
     query: '',
@@ -95,6 +97,16 @@ export default function App() {
   pausedRef.current = paused;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+
+  // Close mobile menu on Escape
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileMenuOpen]);
 
   // Apply Tailwind v4 `.dark` class cleanly to <html>
   useEffect(() => {
@@ -334,18 +346,21 @@ export default function App() {
     <div className="min-h-screen bg-[#F5F7FA] dark:bg-[#090C11] text-slate-900 dark:text-[#E6ECF5] transition-colors">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800/90 bg-white/95 dark:bg-[#090C11]/95 backdrop-blur-sm">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line brand wordmark */}
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-6">
+          {/* Brand wordmark */}
           <button
             type="button"
-            onClick={() => setView('overview')}
+            onClick={() => {
+              setView('overview');
+              setMobileMenuOpen(false);
+            }}
             className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity"
           >
             Hotspot Watch
           </button>
 
-          {/* Zone 2: 4 concise single-line text nav links */}
-          <nav className="flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar" aria-label="Primary navigation">
+          {/* Desktop nav links */}
+          <nav className="hidden sm:flex items-center gap-7" aria-label="Primary navigation">
             {navItems.map((item) => {
               const active = view === item.id;
               return (
@@ -365,17 +380,48 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
-          <div className="hidden sm:flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => setView('setup')}
-              className="px-4 py-2 text-xs font-medium rounded-lg bg-sky-600 text-white hover:bg-sky-500 transition-colors whitespace-nowrap shrink-0"
-            >
-              Connect
-            </button>
-          </div>
+          {/* Mobile hamburger button */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((open) => !open)}
+            className="sm:hidden inline-flex items-center justify-center p-2 -mr-2 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-50 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors shrink-0"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
         </div>
+
+        {/* Mobile dropdown navigation */}
+        {mobileMenuOpen && (
+          <nav
+            className="sm:hidden border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#090C11] px-4 py-2"
+            aria-label="Mobile navigation"
+          >
+            <div className="flex flex-col divide-y divide-slate-200/70 dark:divide-slate-800/70">
+              {navItems.map((item) => {
+                const active = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setView(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`py-3 text-left text-sm font-medium transition-colors ${
+                      active
+                        ? 'text-sky-600 dark:text-sky-400'
+                        : 'text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-50'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </header>
 
       <main className="max-w-[1320px] mx-auto px-4 sm:px-6 py-6 sm:py-8">

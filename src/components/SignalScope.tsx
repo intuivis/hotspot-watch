@@ -257,21 +257,18 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
     <div className="flex flex-col h-full">
       <div className="flex items-center justify-between gap-4 pb-3">
         <div className="flex items-center gap-3 text-xs">
-          <span className="font-medium text-slate-900 dark:text-slate-100">Signal trace</span>
-          <span className="text-slate-400 dark:text-slate-600" aria-hidden="true">·</span>
-          <span className="text-sky-600 dark:text-sky-400 font-mono tabular-nums">BER %</span>
-          <span className="text-amber-600 dark:text-amber-400 font-mono tabular-nums">Loss %</span>
+          <span className="text-sm text-slate-900 dark:text-slate-100">Signal Trace</span>
         </div>
         {readout && (
-          <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+          <div className="flex items-center gap-2.5 text-sm font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
             <span>{formatClockTime(readout.timestamp)}</span>
             <span aria-hidden="true">·</span>
             <span className={readout.ber > berAlertThreshold ? 'text-rose-500 font-medium' : 'text-sky-600 dark:text-sky-400'}>
-              {readout.ber.toFixed(2)}%
+              {readout.ber.toFixed(2)}% BER
             </span>
             <span aria-hidden="true">·</span>
             <span className="text-amber-600 dark:text-amber-400">
-              {(readout.loss ?? 0).toFixed(1)}% loss
+              {(readout.loss ?? 0).toFixed(1)}% Loss
             </span>
           </div>
         )}
@@ -294,7 +291,6 @@ export function SignalScope({ points, berAlertThreshold, theme }: SignalScopePro
         <span className="font-mono tabular-nums">
           90s window · Alert line {berAlertThreshold.toFixed(1)}% BER · Loss % (right axis)
         </span>
-        <span>{hovered ? 'Inspecting sample' : 'Hover trace to inspect'}</span>
       </div>
     </div>
   );
